@@ -1,0 +1,23 @@
+{
+  "\\btype orm\\b": "TypeORM",
+  "\\btypeorm\\b": "TypeORM",
+  "\\bnest ?js\\b": "NestJS",
+  "\\bnest\\. ?js\\b": "NestJS",
+  "\\bcloud ?formation\\b": "CloudFormation",
+  "\\bevent ?bridge\\b": "EventBridge",
+  "\\bapi gateway\\b": "API Gateway",
+  "\\bsam ?cli\\b": "SAM CLI",
+  "\\bjson ?l\\b": "JSONL",
+  "\\bwhisker\\b": "whisper",
+  "\\bwhisper cpp\\b": "whisper.cpp",
+  "\\bwhisper-cpp\\b": "whisper.cpp",
+  "\\bhamerspoon\\b": "Hammerspoon",
+  "\\bhammer ?spoon\\b": "Hammerspoon",
+  "\\bsvelt\\b": "Svelte",
+  "\\bpostgre\\b": "PostgreSQL",
+  "\\bpostgres qual\\b": "PostgreSQL",
+  "\\btype ?script\\b": "TypeScript",
+  "\\blambda\\b": "Lambda",
+  "\\bathena\\b": "Athena",
+  "\\bglue\\b": "Glue"
+}
