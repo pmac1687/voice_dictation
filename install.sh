@@ -69,33 +69,33 @@ fi
 echo ""
 
 # --- Whisper model ---
-echo "--- Whisper model ---"
-# whisper-cpp from homebrew stores models in a standard location
-# We'll use the homebrew whisper-cpp model download utility
+echo "--- Whisper models ---"
 WHISPER_MODELS_DIR="$MODELS_DIR"
-MODEL_NAME="${WHISPER_MODEL:-large-v3}"
-MODEL_FILE="$WHISPER_MODELS_DIR/ggml-${MODEL_NAME}.bin"
+mkdir -p "$WHISPER_MODELS_DIR"
 
-if [ -f "$MODEL_FILE" ]; then
-    echo "✓ Model ggml-${MODEL_NAME}.bin already downloaded"
-else
-    echo "→ Downloading whisper model: ${MODEL_NAME}"
-    echo "  This may take a few minutes (large-v3 is ~3GB)..."
-    mkdir -p "$WHISPER_MODELS_DIR"
+download_model() {
+    local name="$1"
+    local file="$WHISPER_MODELS_DIR/ggml-${name}.bin"
+    local url="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-${name}.bin"
 
-    # Use the whisper.cpp model download script from homebrew
-    # The download URL pattern for whisper.cpp models from Hugging Face
-    DOWNLOAD_URL="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-${MODEL_NAME}.bin"
-    curl -L --progress-bar -o "$MODEL_FILE" "$DOWNLOAD_URL"
-
-    if [ -f "$MODEL_FILE" ]; then
-        echo "✓ Model downloaded: $(du -h "$MODEL_FILE" | cut -f1)"
+    if [ -f "$file" ]; then
+        echo "✓ ggml-${name}.bin already downloaded ($(du -h "$file" | cut -f1))"
     else
-        echo "✗ Model download failed. You can retry or download manually from:"
-        echo "  $DOWNLOAD_URL"
-        exit 1
+        echo "→ Downloading whisper model: ${name}..."
+        curl -L --progress-bar -o "$file" "$url"
+        if [ -f "$file" ]; then
+            echo "✓ Downloaded: $(du -h "$file" | cut -f1)"
+        else
+            echo "✗ Download failed: $url"
+            return 1
+        fi
     fi
-fi
+}
+
+# large-v3-turbo is the default (1.5GB, 2-3x faster, same accuracy for short clips)
+# large-v3 is the fallback (2.9GB, full accuracy)
+download_model "large-v3-turbo"
+download_model "large-v3"
 echo ""
 
 # --- Hammerspoon config ---
@@ -145,7 +145,9 @@ echo "=== Installation complete ==="
 echo ""
 echo "Next steps:"
 echo "  1. Edit .env to set your ANTHROPIC_API_KEY"
-echo "  2. Test recording:  ./record.sh"
-echo "  3. Test transcription: ./transcribe.sh"
-echo "  4. Test full pipeline: ./voice_agent.sh"
-echo "  5. Open Hammerspoon and grant accessibility permissions"
+echo "  2. Open Hammerspoon → grant Accessibility permission (System Settings → Privacy)"
+echo "  3. In Hammerspoon menu bar → Install Command Line Tool (enables 'hs' CLI)"
+echo "  4. Test recording:  ./record.sh"
+echo "  5. Test transcription: ./transcribe.sh"
+echo "  6. Test full pipeline: ./voice_agent.sh"
+echo "  7. Add Hammerspoon to Login Items for auto-start on boot"

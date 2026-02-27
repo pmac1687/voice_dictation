@@ -2,6 +2,8 @@
 -- Hold Ctrl+Shift+Space to record, release to transcribe → clipboard.
 -- Cmd+V to paste wherever you want.
 
+require("hs.ipc")
+
 local voiceAgentPath = os.getenv("HOME") .. "/voice-agent"
 local logDir = voiceAgentPath .. "/logs"
 local recording = false
@@ -67,14 +69,20 @@ local function startRecording()
 
     recordStartTime = hs.timer.absoluteTime()
 
-    recordTask = hs.task.new(voiceAgentPath .. "/record.sh", nil, {
-        "/tmp/voice_input.wav",
-        tostring(MAX_RECORD_SECONDS)
-    })
+    recordTask = hs.task.new(voiceAgentPath .. "/record.sh",
+        function(exitCode, stdOut, stdErr)
+            -- sox exited on its own (max duration cap or crash) — auto-stop
+            if recording then
+                print("Voice Agent: sox exited on its own (exit " .. tostring(exitCode) .. "), auto-stopping")
+                stopRecording()
+            end
+        end,
+        {"/tmp/voice_input.wav", tostring(MAX_RECORD_SECONDS)}
+    )
     recordTask:start()
 end
 
--- Stop recording and process
+-- Stop recording and process (fully async — never blocks the runloop)
 local function stopRecording()
     if not recording then return end
     recording = false
@@ -94,71 +102,82 @@ local function stopRecording()
     local hitMaxDuration = durationSec >= (MAX_RECORD_SECONDS - 1)
 
     local appName = sourceApp and sourceApp:name() or "Terminal"
+    local capturedSourceApp = sourceApp
 
-    -- Small delay to let the wav file finalize
+    -- Build meta with duration info
+    local meta = { duration_sec = durationSec }
+    if hitMaxDuration then
+        meta.warning = "max_duration_reached"
+    end
+
+    -- Small delay to let the wav file finalize, then async pipeline
     hs.timer.doAfter(0.3, function()
-        local ok, err = pcall(function()
-            hs.alert.show("⏳ Transcribing...", 3)
+        hs.alert.show("⏳ Transcribing...", 30)
 
-            -- Build meta with duration info
-            local meta = { duration_sec = durationSec }
-            if hitMaxDuration then
-                meta.warning = "max_duration_reached"
-            end
+        -- Step 1: Transcribe (async via hs.task)
+        local transcribeTask = hs.task.new(voiceAgentPath .. "/transcribe.sh",
+            function(exitCode, rawText, stderr)
+                local ok, err = pcall(function()
+                    if not rawText or rawText:match("^%s*$") then
+                        hs.alert.closeAll()
+                        hs.alert.show("No speech detected", 2)
+                        meta.error = "no_speech"
+                        logDictation(appName, "", "", meta)
+                        return
+                    end
 
-            -- Step 1: Transcribe
-            local rawText, status = hs.execute(voiceAgentPath .. "/transcribe.sh /tmp/voice_input.wav " .. shellescape(appName))
+                    rawText = rawText:gsub("^%s+", ""):gsub("%s+$", "")
 
-            if not rawText or rawText:match("^%s*$") then
-                hs.alert.closeAll()
-                hs.alert.show("No speech detected", 2)
-                meta.error = "no_speech"
-                logDictation(appName, "", "", meta)
-                return
-            end
+                    -- Step 2: Enhance (async via hs.task)
+                    local enhanceTask = hs.task.new("/usr/bin/python3",
+                        function(enhExitCode, result, enhStderr)
+                            local ok2, err2 = pcall(function()
+                                if result then
+                                    result = result:gsub("^%s+", ""):gsub("%s+$", "")
+                                end
 
-            rawText = rawText:gsub("^%s+", ""):gsub("%s+$", "")
+                                hs.alert.closeAll()
 
-            -- Step 2: Enhance
-            local result = hs.execute("/usr/bin/python3 " .. voiceAgentPath .. "/enhance.py "
-                .. shellescape(rawText) .. " " .. shellescape(appName))
+                                if result and #result > 0 then
+                                    hs.pasteboard.setContents(result)
+                                    hs.alert.show("✓ Copied — Cmd+V to paste", 2)
+                                    logDictation(appName, rawText, result, meta)
 
-            if result then
-                result = result:gsub("^%s+", ""):gsub("%s+$", "")
-            end
-
-            hs.alert.closeAll()
-
-            if result and #result > 0 then
-                -- Copy to clipboard — user pastes with Cmd+V
-                hs.pasteboard.setContents(result)
-                hs.alert.show("✓ Copied — Cmd+V to paste", 2)
-
-                -- Log for later analysis
-                logDictation(appName, rawText, result, meta)
-
-                -- Refocus the source app
-                if sourceApp then
-                    sourceApp:activate()
+                                    if capturedSourceApp then
+                                        capturedSourceApp:activate()
+                                    end
+                                else
+                                    hs.pasteboard.setContents(rawText)
+                                    hs.alert.show("✓ Raw copied — Cmd+V to paste", 2)
+                                    meta.fallback = true
+                                    logDictation(appName, rawText, rawText, meta)
+                                end
+                            end)
+                            if not ok2 then
+                                hs.alert.closeAll()
+                                hs.alert.show("⚠ Enhance error", 3)
+                                print("Voice Agent: enhance error: " .. tostring(err2))
+                                hs.pasteboard.setContents(rawText)
+                                meta.error = tostring(err2)
+                                logDictation(appName, rawText, "", meta)
+                            end
+                        end,
+                        {voiceAgentPath .. "/enhance.py", rawText, appName}
+                    )
+                    enhanceTask:start()
+                end)
+                if not ok then
+                    hs.alert.closeAll()
+                    hs.alert.show("⚠ Transcribe error", 3)
+                    print("Voice Agent: transcribe error: " .. tostring(err))
+                    local debugPath = saveDebugWav()
+                    meta.error = tostring(err)
+                    logDictation(appName, "", "", meta)
                 end
-            else
-                -- Fallback: put raw text on clipboard
-                hs.pasteboard.setContents(rawText)
-                hs.alert.show("✓ Raw copied — Cmd+V to paste", 2)
-                meta.fallback = true
-                logDictation(appName, rawText, rawText, meta)
-            end
-        end)
-
-        if not ok then
-            hs.alert.closeAll()
-            hs.alert.show("⚠ Voice Agent error", 3)
-            print("Voice Agent: stopRecording error: " .. tostring(err))
-
-            -- Save the problematic WAV for debugging
-            local debugPath = saveDebugWav()
-            logDictation(appName, "", "", { error = tostring(err), debug_wav = debugPath, duration_sec = durationSec })
-        end
+            end,
+            {"/tmp/voice_input.wav", appName}
+        )
+        transcribeTask:start()
     end)
 end
 
